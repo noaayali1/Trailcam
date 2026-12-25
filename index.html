@@ -902,7 +902,7 @@ V.home=()=>{const n=all('events').length,lb=META.lastBackup,old=n&&(!lb||Date.no
 const formBar=(t,a='save')=>bar=h`<button class="btn" data-a="cancel">ביטול</button><button class="btn main" data-a="${a}">${t}</button>`;
 const none=(t,go,b)=>h`<div class="box"><p>${t}</p><button class="btn main full" data-go="${go}">${b}</button></div>`;
 
-V.deploy=(pid)=>{if(!draftKey){useDraft('deploy',{cameraId:'',placeId:pid||'',tagId:''});if(pid)S.placeId=pid}GPS.start();const cams=freeCams();
+V.deploy=(pid)=>{if(!draftKey){useDraft('deploy',{cameraId:'',placeId:pid||'',tagId:'',when:''});if(pid)S.placeId=pid}GPS.start();const cams=freeCams();
  if(!cams.some(c=>c[0]===S.cameraId))S.cameraId='';
  if(!cams.length)return h`<h1>הצבת מצלמה</h1>${none('אין מצלמה פנויה במלאי.','camera-edit','הוספת מצלמה')}`;formBar('שמירת ההצבה');
  const taken=S.placeId&&S.placeId!=='new'?activeOf('placeId',S.placeId):[];
@@ -910,11 +910,22 @@ V.deploy=(pid)=>{if(!draftKey){useDraft('deploy',{cameraId:'',placeId:pid||'',ta
  ${sel('placeId','מקום',[['new','+ מקום חדש'],...all('places').sort(byName('code')).map(p=>[p.id,p.code+(p.desc?` (${p.desc})`:'')])],'בחירת מקום')}
  ${taken.length?h`<div class="notice">כבר מוצבת כאן ${taken.map(d=>cam(d.cameraId).name).join(', ')}. כדי להחליף אותה, עדיף לבחור בהחלפת מצלמה.</div>`:''}
  ${S.placeId==='new'?h`<div class="box">${placeFields()}</div>`:''}
- ${sel('tagId','Tag',freeTags(),'ללא Tag')}${gpsBox('המיקום של המצלמה בפועל')}
+ ${sel('tagId','Tag',freeTags(),'ללא Tag')}
+ <label class="f"><span>תאריך ושעת ההצבה</span><input type="datetime-local" data-m="when" value="${S.when||localNow()}" min="2000-01-01T00:00" max="${localNow()}"></label>
+ <div data-w="1" ${S.when?'':'hidden'}><button type="button" class="link" data-a="whenNow">חזרה לרגע הנוכחי</button>${chk('noGps','אני לא ליד המצלמה עכשיו, לשמור בלי מיקום הטלפון',1)}</div><p data-w="0" class="soft small" style="margin:6px 0 0" ${S.when?'hidden':''}>אם לא משנים, יירשם רגע השמירה.</p>
+ <div data-w="gps" ${S.when&&S.noGps?'hidden':''}>${gpsBox('המיקום של המצלמה בפועל')}</div>
  <div class="f"><span>מה הוחלף?</span>${chk('battery','הוחלפו סוללות')}${chk('card','הוחלף כרטיס זיכרון')}</div>${area('note','הערה')}`};
-V.deploy.save=async()=>{if(!S.cameraId)return toast('צריך לבחור מצלמה');if(!S.placeId)return toast('צריך לבחור מקום');
+/* בלי ציור מחדש, כדי לא לקטוע הקלדה של תאריך */
+const whenUI=()=>{const q=k=>$(`[data-w="${k}"]`);if(!q('1'))return;q('1').hidden=!S.when;q('0').hidden=!!S.when;q('gps').hidden=!!(S.when&&S.noGps)};
+A.whenNow=()=>{S.when='';S.noGps=false;saveDraft();draw()};
+/* מועד ההצבה: ריק = רגע השמירה. מועד שנבחר לא יכול להיות בעתיד או לחפוף להצבה קודמת של אותה מצלמה או אותו Tag */
+function deployAt(){if(!S.when)return now();let w=new Date(S.when);if(isNaN(w)||w.getFullYear()<2000)return toast('התאריך או השעה לא תקינים'),null;if(w>new Date())return toast('תאריך ההצבה לא יכול להיות בעתיד'),null;
+ for(const [k,id,n] of [['cameraId',S.cameraId,'המצלמה רשומה'],['tagId',S.tagId,'ה-Tag רשום']])if(id)for(const d of all('deployments'))if(!d.voided&&d.endedAt&&d[k]===id){const e=new Date(d.endedAt);
+  if(e-w>=6e4)return toast(`${n} בהצבה קודמת עד ${dstr(d.endedAt)} ${tstr(d.endedAt)}. צריך לבחור מועד מאוחר יותר`),null;if(e>w)w=e}
+ return w.toISOString()}
+V.deploy.save=async()=>{if(!S.cameraId)return toast('צריך לבחור מצלמה');if(!S.placeId)return toast('צריך לבחור מקום');if(!deployAt())return;
  let np=null;if(S.placeId==='new'){np=readPlace();if(!np)return}
- const g=await needGps();if(!g)return;const gps=g==='none'?null:g,at=now(),ops=[];let placeId=S.placeId;
+ const g=S.when&&S.noGps?'none':await needGps();if(!g)return;const gps=g==='none'?null:g,at=deployAt(),ops=[];if(!at)return;let placeId=S.placeId;
  if(np){const p={id:uid(),...np,gps:np.gps||gps};placeId=p.id;ops.push(['places',p]);if(S.photo)ops.push(['photos',{id:p.id,blob:S.photo}])}
  ops.push(...deployOps(S.cameraId,placeId,S.tagId||null,at,gps,uid()));await commit(ops);done('ההצבה נשמרה','place/'+placeId)};
 function deployOps(cameraId,placeId,tagId,at,gps,groupId,swapId,seq=0){const d={id:uid(),cameraId,placeId,tagId,startedAt:at,endedAt:null,gps},b={cameraId,placeId,deploymentId:d.id,gps,groupId};
@@ -1083,7 +1094,7 @@ A.back=()=>history.length>1?history.back():go('home');
 function nav(){closePick?.();document.querySelectorAll('dialog').forEach(d=>d.close());draftKey=null;S={};limit=60;route=(location.hash.slice(1)||'home').split('/');if(!['deploy','swap','remove','visit','place','place-edit','tag-loc','map'].includes(route[0]))GPS.stop();draw();scrollTo(0,0)}
 GPS.subs.add(()=>{document.querySelectorAll('[data-gps]').forEach(e=>e.innerHTML=gpsText());const n=$('[data-near]');if(n&&!n.firstChild)n.innerHTML=nearHint();document.querySelectorAll('[data-from]').forEach(e=>e.textContent=fromMe(plc(e.dataset.from)))});
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g)return go(g.dataset.go);const a=e.target.closest('[data-a]');if(a)Promise.resolve(A[a.dataset.a](a)).catch(x=>{console.error(x);toast('הפעולה נכשלה. אפשר לנסות שוב')})});
-document.addEventListener('input',e=>{const t=e.target;if(t.id==='q'){Q=t.value;limit=60;$('#res').innerHTML=results();return}const m=t.dataset.m;if(!m)return;S[m]=t.type==='checkbox'?t.checked:t.value;saveDraft();if('r' in t.dataset){const y=scrollY;draw();scrollTo(0,y)}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='q'){Q=t.value;limit=60;$('#res').innerHTML=results();return}const m=t.dataset.m;if(!m)return;S[m]=t.type==='checkbox'?t.checked:t.value;saveDraft();if(m==='when')whenUI();if('r' in t.dataset){const y=scrollY;draw();scrollTo(0,y)}});
 document.addEventListener('change',async e=>{const t=e.target,f=t.files?.[0];if(!f)return;if('photo' in t.dataset){try{S.photo=await shrink(f);const y=scrollY;draw();scrollTo(0,y)}catch(x){toast(x.message)}}if('import' in t.dataset){t.value='';restore(f).catch(()=>toast('השחזור נכשל. שום דבר לא השתנה'))}});
 addEventListener('hashchange',nav);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveDraft()});
